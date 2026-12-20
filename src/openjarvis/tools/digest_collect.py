@@ -250,7 +250,13 @@ def _format_notion(doc: Document) -> str:
 def _format_gcalendar(doc: Document) -> str:
     """Format a Google Calendar event document."""
     title = doc.title or "(No title)"
-    time_str = _format_time(doc.timestamp)
+    # Include weekday and date: recurring events otherwise look identical.
+    ts = doc.timestamp
+    time_str = (
+        f"{ts:%a} {_format_date(ts)}, {_format_time(ts)}"
+        if hasattr(ts, "strftime")
+        else str(ts)
+    )
     # Try to extract duration from content
     duration_match = (
         re.search(r"When:\s*(.+?)$", doc.content, re.MULTILINE) if doc.content else None

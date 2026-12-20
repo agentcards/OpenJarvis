@@ -87,7 +87,9 @@ def test_digest_collect_shows_calendar_start_time():
         with patch.object(ConnectorRegistry, "get", return_value=mock_connector):
             result = tool.execute(sources=["gcalendar"], hours_back=24)
 
-    expected = "[gcalendar id=evt-1] 9:05 AM — Design review (1 hour 30 min)"
+    expected = (
+        "[gcalendar id=evt-1] Wed April 1, 9:05 AM — Design review (1 hour 30 min)"
+    )
     assert expected in result.content
 
 

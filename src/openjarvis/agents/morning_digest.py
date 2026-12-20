@@ -7,6 +7,7 @@ the LLM (narrative synthesis), and text_to_speech (audio generation).
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any, List, Optional
@@ -16,6 +17,44 @@ from openjarvis.agents.digest_store import DigestArtifact, DigestStore
 from openjarvis.core.paths import get_config_dir
 from openjarvis.core.registry import AgentRegistry
 from openjarvis.core.types import Message, Role, ToolCall
+
+_DOC_ID_TAG = re.compile(r"^\[(\w+) id=[^\]]*\]", re.MULTILINE)
+
+
+def _strip_doc_ids(text: str) -> str:
+    """Turn ``[source id=...]`` line prefixes into ``[source]``."""
+    return _DOC_ID_TAG.sub(r"[\1]", text or "")
+
+
+# "[gcalendar] Mon December 21, 12:00 PM — Team sync (1 hour)"
+_CALENDAR_LINE = re.compile(r"^\[gcalendar\] (\w{3} \w+ \d{1,2}), (.+)$")
+
+
+def _group_calendar_by_day(text: str) -> str:
+    """Rewrite calendar lines as one block per day, under a date heading.
+
+    Small models attach a time to the wrong date when every line repeats
+    one; a heading per day keeps each event next to its own date.
+    """
+    out: List[str] = []
+    days: dict[str, List[str]] = {}
+    block_at: Optional[int] = None
+    for line in text.split("\n"):
+        match = _CALENDAR_LINE.match(line)
+        if match is None:
+            out.append(line)
+            continue
+        if block_at is None:
+            block_at = len(out)
+            out.append("")  # placeholder for the grouped block
+        days.setdefault(match.group(1), []).append(match.group(2))
+    if block_at is not None:
+        out[block_at] = "\n".join(
+            f"{day}:\n" + "\n".join(f"  - {event}" for event in events)
+            for day, events in days.items()
+        )
+    return "\n".join(out)
+
 
 _SECTION_PROMPTS = {
     "messages": "MESSAGES — Prioritize provided messages or tasks needing action.",
@@ -136,7 +175,13 @@ class MorningDigestAgent(ToolUsingAgent):
             arguments=json.dumps({"sources": sources, "hours_back": 24}),
         )
         collect_result = self._executor.execute(collect_call)
-        collected_data = collect_result.content
+        # The briefing only reads this text, so drop the ``id=...`` tags meant
+        # for tools: recurring-event IDs embed a UTC date (e.g.
+        # ``_20261226T013000Z`` for an 8:30 PM ET event on Dec 25) that the
+        # model mistakes for the event's day.
+        collected_data = _group_calendar_by_day(
+            _strip_doc_ids(collect_result.content)
+        )
 
         # Step 2: Synthesize narrative via LLM
         system_prompt = self._build_system_prompt()
